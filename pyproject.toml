@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pit"
+dynamic = ["version"]
+description = "Git-native prompt history: attaches the AI coding prompts behind each commit to the commit itself."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["git", "git-hooks", "ai", "codex", "claude-code", "prompts", "cli"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Version Control :: Git",
+]
+
+[project.urls]
+Homepage = "https://github.com/profess/pit"
+Issues = "https://github.com/profess/pit/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+pit = "pit.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "pit.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
