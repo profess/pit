@@ -35,6 +35,9 @@ Recommended MVP source:
 
 - Codex local transcript/history files, if available and readable.
 
+Post-MVP status: Codex is the default source, and Claude Code transcripts
+(`~/.claude/projects`, selected with `pit init --source claude`) are also supported.
+
 Alternative MVP sources:
 
 - Cursor local conversation export/history, if available.

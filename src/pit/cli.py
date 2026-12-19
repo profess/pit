@@ -16,6 +16,8 @@ from . import __version__
 from .git import GitError, run_git
 from .paths import PitPaths, discover_paths
 from .prompts import (
+    CLAUDE_PROJECTS_PATH,
+    CODEX_SESSIONS_PATH,
     Prompt,
     PromptSourceError,
     is_legacy_codex_config,
@@ -27,11 +29,16 @@ from .session import write_session
 from .state import DEFAULT_STATE, StateError, load_state, save_state
 
 
+DEFAULT_SOURCE_PATHS = {
+    "codex": CODEX_SESSIONS_PATH,
+    "claude": CLAUDE_PROJECTS_PATH,
+}
+
 DEFAULT_CONFIG = {
     "version": 1,
     "prompt_source": {
         "type": "codex",
-        "path": "~/.codex/sessions",
+        "path": CODEX_SESSIONS_PATH,
     },
 }
 
@@ -80,6 +87,15 @@ def build_parser() -> argparse.ArgumentParser:
         "init",
         help="initialize pit in the current Git repository",
         description="Initialize pit metadata and install local Git hooks.",
+    )
+    init_parser.add_argument(
+        "--source",
+        choices=sorted(DEFAULT_SOURCE_PATHS),
+        help=(
+            "AI coding tool to read prompts from: codex (~/.codex/sessions) or "
+            "claude (Claude Code, ~/.claude/projects). Defaults to codex for a new "
+            "repo; when given on an initialized repo it switches the source."
+        ),
     )
     init_parser.set_defaults(func=cmd_init)
 
@@ -142,18 +158,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def cmd_init(_args: argparse.Namespace) -> int:
+def cmd_init(args: argparse.Namespace) -> int:
     paths = discover_paths()
 
     paths.pit_dir.mkdir(exist_ok=True)
     paths.sessions_dir.mkdir(exist_ok=True)
-    write_json_if_missing(paths.config_file, DEFAULT_CONFIG)
+    source = getattr(args, "source", None)
+    if source is None:
+        write_json_if_missing(paths.config_file, DEFAULT_CONFIG)
+    else:
+        config = (
+            read_json(paths.config_file, ".pit/config.json")
+            if paths.config_file.exists()
+            else dict(DEFAULT_CONFIG)
+        )
+        config["prompt_source"] = {"type": source, "path": DEFAULT_SOURCE_PATHS[source]}
+        paths.config_file.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     write_json_if_missing(paths.state_file, DEFAULT_STATE)
     ensure_state_ignored(paths)
     install_hooks(paths)
     warn_if_legacy_codex_config(paths)
 
+    config = read_json(paths.config_file, ".pit/config.json")
+    source_type = config.get("prompt_source", {}).get("type", "unknown")
     print(f"pit initialized in {paths.repo_root}")
+    print(f"prompt source: {source_type}")
     print("hooks installed")
     return 0
 
@@ -498,7 +527,7 @@ def prompt_source_path_check(config: dict, paths: PitPaths) -> DiagnosticCheck:
             legacy_codex_history_message(raw_path),
         )
 
-    if source_type not in {"codex", "fixture"}:
+    if source_type not in {"codex", "claude", "fixture"}:
         return DiagnosticCheck(
             "Prompt source",
             "FAIL",
@@ -506,18 +535,19 @@ def prompt_source_path_check(config: dict, paths: PitPaths) -> DiagnosticCheck:
         )
 
     resolved_path = resolve_source_path(raw_path, paths.repo_root)
-    if source_type == "codex":
+    if source_type in {"codex", "claude"}:
+        label = "Codex sessions" if source_type == "codex" else "Claude Code projects"
         if not resolved_path.exists():
             return DiagnosticCheck(
                 "Prompt source path",
                 "FAIL",
-                f"Codex sessions path not found: {resolved_path}",
+                f"{label} path not found: {resolved_path}",
             )
         if not resolved_path.is_dir():
             return DiagnosticCheck(
                 "Prompt source path",
                 "FAIL",
-                f"Codex sessions path is not a directory: {resolved_path}",
+                f"{label} path is not a directory: {resolved_path}",
             )
         return DiagnosticCheck("Prompt source path", "OK", str(resolved_path))
 
