@@ -1,97 +1,160 @@
 # pit
 
-pit is an experimental Git-native prompt history layer for AI coding sessions.
+[![CI](https://github.com/profess/pit/actions/workflows/ci.yml/badge.svg)](https://github.com/profess/pit/actions/workflows/ci.yml)
 
-This repository is not prepared for a user-facing package release yet. For now,
-work from the development checkout and use the repo-root `./pit` entrypoint.
+**Git-native prompt history for AI-assisted coding.** Run `pit init` once and every commit
+automatically carries the prompts you gave your AI coding agent while making it.
 
-## Prototype Flow
+`git log` tells you *what* changed. With AI agents writing more of the code, the most useful
+context is often *what was asked for*, and that lives in a chat window that disappears.
+pit saves those prompts next to the code they produced, in ordinary Git commits, with no
+server, no wrapper command, and no extra step per prompt.
 
-```sh
-./pit init
-git add .
-git commit -m "..."
-./pit show HEAD
+Supports **Claude Code** and **OpenAI Codex**.
+
+```console
+$ pit init --source claude
+pit initialized in /home/me/client
+prompt source: claude
+hooks installed
+
+# ...work with Claude Code as usual...
+
+$ pit status
+pit initialized
+Repo: /home/me/client
+Prompt source: claude
+Uncaptured prompts: 2
+Sessions directory: /home/me/client/.pit/sessions
+Last captured prompt: none
+Hooks: OK
+
+$ git commit -am "Add retry with backoff to fetch_page"
+$ git show --stat --format='%h %s' HEAD
+471755e Add retry with backoff to fetch_page
+
+ .gitignore                             |  1 +
+ .pit/config.json                       |  7 +++++++
+ .pit/sessions/2026-12-19_90847a8a.json | 23 +++++++++++++++++++++++
+ client.py                              |  1 +
+ 4 files changed, 32 insertions(+)
+
+$ pit show HEAD
+Commit: 471755e Add retry with backoff to fetch_page
+
+Prompts:
+
+--- Prompt 1 ---
+Add retry with exponential backoff to fetch_page()
+
+--- Prompt 2 ---
+Cap the backoff at 30s and add a test for it
 ```
 
-The MVP stores local pit metadata under `.pit/` and uses Git hooks to attach
-captured prompt sessions to ordinary commits.
+## Install
+
+Requires Python 3.11+ and Git. No runtime dependencies.
+
+```sh
+pipx install git+https://github.com/profess/pit.git
+# or
+pip install git+https://github.com/profess/pit.git
+```
+
+Then, inside any Git repository:
+
+```sh
+pit init --source claude   # Claude Code (~/.claude/projects)
+pit init --source codex    # OpenAI Codex (~/.codex/sessions), also the default
+```
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Git
+    participant Hook as pit pre-commit hook
+    participant Agent as Claude Code / Codex transcripts
+    You->>Git: git commit
+    Git->>Hook: pre-commit
+    Hook->>Agent: read prompts typed in this repo
+    Hook->>Hook: keep only prompts newer than last capture
+    Hook->>Git: write + stage .pit/sessions/<id>.json
+    Git->>Git: create commit (code + session file)
+    Git->>Hook: post-commit: mark prompts as captured
+```
+
+* **Capture happens in Git hooks.** `pit init` installs `pre-commit` and `post-commit` hooks
+  inside a clearly marked block, so existing hooks are kept and re-running `init` is
+  idempotent. The pre-commit hook reads the agent's local transcripts, selects the prompts
+  since the last capture, writes them to `.pit/sessions/<session-id>.json`, and stages that
+  file so it lands **in the same commit**. Capture is only confirmed once the commit
+  succeeds. If the commit is aborted, the pending session is reused next time and prompts
+  are neither lost nor duplicated.
+* **Only this repo's prompts.** Transcripts are filtered by the working directory recorded
+  in each session, so prompts from other projects never leak into this repo's history.
+  For Claude Code, pit opens only the project folders that match the repository (or its
+  subdirectories), then checks every entry's `cwd`. Tool results, sub-agent messages,
+  injected skill and context text, and local-command output are excluded, so you get only what
+  a person typed.
+* **Plain files, plain Git.** Session files are named by session ID rather than commit SHA (the SHA
+  doesn't exist yet at pre-commit time), so amends and rebases just work. `pit show <commit>`
+  finds the session files a commit added or modified with `git diff-tree` and reads them
+  with `git show <commit>:<path>`, so it works on any commit and any clone.
+* `.pit/config.json` and `.pit/sessions/` are committed. `.pit/state.json` holds the local
+  capture marker and is added to `.gitignore` automatically.
 
 ## Commands
 
-Run commands from inside a Git repository. Because this is still a checkout-only
-prototype, examples use the repo-root `./pit` script.
+| command | what it does |
+|---|---|
+| `pit init [--source claude\|codex]` | create `.pit/`, install hooks, ignore local state. With `--source` on an initialized repo, switch tools |
+| `pit status` | configured source, number of prompts waiting to be attached, hook health |
+| `pit doctor` | read-only checks for the Git repo, config, ignore rule, source path, and hooks, each with a suggested fix |
+| `pit show <commit>` | print the prompts attached to a commit |
+| `pit capture` | run the pre-commit capture manually (debugging) |
+| `pit hook pre-commit` / `post-commit` | internal, called by the installed hooks |
 
-### Initialize Pit
+## Session file format
 
-```sh
-./pit init
+```json
+{
+  "session_id": "2026-12-19_90847a8a",
+  "captured_at": "2026-12-19T05:07:01Z",
+  "tool": "claude",
+  "source": { "type": "claude", "path": "~/.claude/projects" },
+  "prompts": [
+    { "id": "claude:s1:a", "timestamp": "2026-05-03T10:00:01Z",
+      "text": "Add retry with exponential backoff to fetch_page()" }
+  ]
+}
 ```
 
-Creates `.pit/config.json`, `.pit/state.json`, `.pit/sessions/`, ensures
-`.pit/state.json` is ignored, and installs local `pre-commit` and `post-commit`
-hooks.
+This repository uses pit on itself: try `pit show 402795b` in a clone to see the 26
+prompts behind the commit that implemented capture.
 
-### Check Status
-
-```sh
-./pit status
-```
-
-Shows the repo path, configured prompt source, uncaptured prompt count, sessions
-directory, last captured prompt marker, and hook health.
-
-### Run Diagnostics
+## Development
 
 ```sh
-./pit doctor
+git clone https://github.com/profess/pit.git && cd pit
+python -m venv .venv && . .venv/bin/activate
+pip install -e ".[test]"
+python -m pytest
 ```
 
-Runs read-only checks for Git discovery, pit config, state ignore rules, prompt
-source path validity, legacy Codex config, and installed hooks.
+The suite (28 tests) drives the real CLI against temporary Git repositories. It covers
+hook installation that preserves existing hooks, capture on commit, aborted commits,
+deduplication across commits, `pit show`, doctor diagnostics, and transcript parsing
+for both Codex and Claude Code, including filtering out other repos. CI runs it on Linux and
+macOS for Python 3.11-3.13.
 
-### Capture Manually
+`./pit` at the repo root runs the CLI straight from `src/` without installing.
+`docs/` has a module-by-module walkthrough. `AGENTS.md` and `PLAN.md` hold the original
+product spec and implementation plan.
 
-```sh
-./pit capture
-```
+## Roadmap
 
-Runs the same capture work as the pre-commit hook. This is mainly for debugging;
-normal use is to let `git commit` trigger capture automatically.
-
-### Inspect A Commit
-
-```sh
-./pit show HEAD
-./pit show <commit-sha>
-```
-
-Shows only the pit session files attached to that commit and prints each prompt
-with a visible prompt separator.
-
-### Hook Internals
-
-```sh
-./pit hook pre-commit
-./pit hook post-commit
-```
-
-These are internal commands installed into Git hooks by `./pit init`. You
-normally should not run them directly unless you are debugging hook behavior.
-
-## Normal Commit Example
-
-```sh
-./pit init
-
-# Work normally in Codex and edit files.
-
-git add .
-git commit -m "Fix buffer pool eviction"
-./pit show HEAD
-```
-
-If new prompts are available from the configured source, the commit includes a
-new `.pit/sessions/<session-id>.json` file.
-
-For implementation scope and open questions, read `AGENTS.md` and `PLAN.md`.
+* More sources (Cursor, Aider) behind the same `PromptSource` interface
+* Optional secret redaction before prompts are committed
+* `core.hooksPath` support for repos that use shared hook managers
